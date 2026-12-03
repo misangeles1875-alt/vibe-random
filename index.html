@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Vibe Random</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,sans-serif;background:#fcf8fa;color:#333;min-height:100vh}
+.screen{display:none;flex-direction:column;align-items:center;padding:20px;max-width:380px;margin:0 auto}
+.screen.on{display:flex}
+h1{font-size:26px;font-weight:800;margin:10px 0 4px;letter-spacing:-.5px}
+.sub{color:#777;font-size:14px;text-align:center;margin:0 0 18px}
+.card{background:#fff;border-radius:16px;padding:16px;width:100%;box-shadow:0 2px 8px rgba(0,0,0,.06);text-align:center}
+.avatars{display:flex;justify-content:center;gap:8px;margin:10px 0}
+.av{font-size:28px;padding:6px;border-radius:50%;background:#f0f0f0;border:2px solid transparent;cursor:pointer}
+.av.sel{border-color:#e91e63;background:#fce4ec}
+input[type=text]{width:100%;padding:12px;border:1px solid #ddd;border-radius:14px;font-size:15px;text-align:center;outline:none}
+.chk{display:flex;gap:8px;align-items:center;font-size:13px;margin:14px 0;text-align:left;color:#555}
+.btn{border:0;border-radius:24px;padding:14px;font-size:15px;font-weight:bold;color:#fff;background:#e91e63;width:100%;cursor:pointer}
+.btn.gray{background:#999}
+.err{color:#d32f2f;font-size:13px;min-height:18px;margin-top:8px}
+.dots{font-size:44px;margin:30px 0 10px}
+#chat{padding:0;height:100vh;max-width:480px}
+.head{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#fff;width:100%;padding:10px 14px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
+.head .who{display:flex;gap:10px;align-items:center;font-weight:bold}
+.head .who span:first-child{font-size:26px}
+.head button{border:0;border-radius:12px;padding:8px 10px;font-size:12px;font-weight:bold;cursor:pointer;background:#eee}
+.head button.red{background:#fce4ec;color:#c2185b}
+#msgs{flex:1;width:100%;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:80%;padding:9px 13px;border-radius:15px;font-size:14px;line-height:1.4;word-wrap:break-word}
+.m.me{align-self:flex-end;background:#e91e63;color:#fff;border-bottom-right-radius:3px}
+.m.them{align-self:flex-start;background:#eee;border-bottom-left-radius:3px}
+.m.sys{align-self:center;background:#fff8e1;color:#f57c00;font-size:13px;text-align:center}
+.bar{display:flex;gap:8px;width:100%;padding:10px;background:#fff}
+.bar input{flex:1;padding:12px 14px;border-radius:24px}
+.bar button{width:auto;padding:0 20px}
+#chat.on{position:fixed;top:0;right:0;bottom:0;left:0;height:auto;margin:0 auto}   
+</style>
+</head>
+<body>
+
+<div id="home" class="screen on">
+  <h1>Vibe Random</h1>
+  <p class="sub">Habla con una persona al azar.</p>
+  <div class="card">
+    <b style="font-size:13px">Elige tu avatar y apodo</b>
+    <div class="avatars" id="avs"></div>
+    <input type="text" id="nick" maxlength="20" placeholder="Tu apodo">
+    <label class="chk"><input type="checkbox" id="age"> Tengo 18 años o más</label>
+    <button class="btn" id="go">Buscar chat</button>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+
+<div id="wait" class="screen">
+  <div class="dots">🔎</div>
+  <h1>Buscando a alguien…</h1>
+  <p class="sub">Puede tardar un poco si hay poca gente conectada.</p>
+  <button class="btn gray" id="cancel" style="max-width:220px">Cancelar</button>
+</div>
+
+<div id="chat" class="screen">
+  <div class="head">
+    <div class="who"><span id="pav">🙂</span><span id="pname">…</span></div>
+    <div>
+      <button class="red" id="rep">Reportar</button>
+      <button id="next">Siguiente</button>
+      <button id="leave">Salir</button>
+    </div>
+  </div>
+  <div id="msgs"></div>
+  <div class="bar">
+    <input type="text" id="txt" maxlength="500" placeholder="Escribe un mensaje…">
+    <button class="btn" id="send">Enviar</button>
+  </div>
+</div>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, doc, collection, setDoc, updateDoc, deleteDoc, addDoc, runTransaction, query, where, orderBy, onSnapshot } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCwDi2SUztYO-j141MDHY14QizrEauAY2g",
+  authDomain: "vibe-random.firebaseapp.com",
+  projectId: "vibe-random",
+  storageBucket: "vibe-random.firebasestorage.app",
+  messagingSenderId: "403816460799",
+  appId: "1:403816460799:web:091a3eab6f2181b5fbf7ca"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const $ = id => document.getElementById(id);
+
+let avatar = "😎", uid = null, name = "", chatId = null, partner = null;
+let subs = [], beat = null, matching = false, chatEnded = false;
+
+// Avatares
+["😎","🦊","🔥","👾","👑"].forEach(a => {
+  const s = document.createElement("span");
+  s.className = "av" + (a === avatar ? " sel" : "");
+  s.textContent = a;
+  s.onclick = () => { avatar = a; document.querySelectorAll(".av").forEach(x => x.classList.remove("sel")); s.classList.add("sel"); };
+  $("avs").appendChild(s);
+});
+
+function show(id) {
+  document.querySelectorAll(".screen").forEach(s => s.classList.remove("on"));
+  $(id).classList.add("on");
+}
+
+function stopAll() {
+  subs.forEach(u => u());
+  subs = [];
+  clearInterval(beat);
+}
+
+// ---------- Buscar pareja ----------
+async function startSearch() {
+  $("err").textContent = "";
+  name = $("nick").value.trim();
+  if (!name) { $("err").textContent = "Escribe un apodo."; return; }
+  if (!$("age").checked) { $("err").textContent = "Debes confirmar que tienes 18 años o más."; return; }
+  try {
+    if (!auth.currentUser) await signInAnonymously(auth);
+    uid = auth.currentUser.uid;
+    const mine = doc(db, "waiting", uid);
+    await setDoc(mine, { uid, name, avatar, status: "waiting", chatId: null, t: Date.now() });
+    show("wait");
+    subs.push(onSnapshot(mine, s => {
+      const d = s.data();
+      if (d && d.status === "matched") openChat(d.chatId);
+    }));
+    subs.push(onSnapshot(query(collection(db, "waiting"), where("status", "==", "waiting")), snap => tryMatch(snap.docs.map(d => d.data()))));
+    beat = setInterval(() => updateDoc(mine, { t: Date.now() }).catch(() => {}), 30000);
+  } catch (e) {
+    console.error(e);
+    $("err").textContent = "No se pudo conectar: " + e.message;
+    show("home");
+  }
+}
+
+// La persona con el uid menor crea el chat, para que no se creen dos.
+function tryMatch(list) {
+  if (matching || chatId) return;
+  const other = list.find(d => d.uid > uid && Date.now() - d.t < 120000);
+  if (!other) return;
+  matching = true;
+  const mine = doc(db, "waiting", uid);
+  const theirs = doc(db, "waiting", other.uid);
+  runTransaction(db, async tx => {
+    const a = await tx.get(mine);
+    const b = await tx.get(theirs);
+    if (!a.exists() || !b.exists() || a.data().status !== "waiting" || b.data().status !== "waiting") return;
+    const ref = doc(collection(db, "chats"));
+    tx.set(ref, {
+      users: [uid, other.uid],
+      names: { [uid]: name, [other.uid]: b.data().name },
+      avatars: { [uid]: avatar, [other.uid]: b.data().avatar },
+      ended: false, createdAt: Date.now()
+    });
+    tx.update(mine, { status: "matched", chatId: ref.id });
+    tx.update(theirs, { status: "matched", chatId: ref.id });
+  }).catch(e => console.error(e)).finally(() => { matching = false; });
+}
+
+// ---------- Chat ----------
+function openChat(id) {
+  if (chatId) return;
+  chatId = id; chatEnded = false;
+  stopAll();
+  deleteDoc(doc(db, "waiting", uid)).catch(() => {});
+  $("msgs").innerHTML = "";
+  show("chat");
+  subs.push(onSnapshot(doc(db, "chats", id), s => {
+    const d = s.data(); if (!d) return;
+    partner = d.users.find(u => u !== uid);
+    $("pav").textContent = d.avatars[partner] || "🙂";
+    $("pname").textContent = d.names[partner] || "Alguien";
+    if (d.ended && !chatEnded) { chatEnded = true; addSys("La otra persona salió del chat."); }
+  }));
+  subs.push(onSnapshot(query(collection(db, "chats", id, "messages"), orderBy("t")), snap => {
+    $("msgs").innerHTML = "";
+    snap.docs.forEach(x => {
+      const m = x.data();
+      const el = document.createElement("div");
+      el.className = "m " + (m.from === uid ? "me" : "them");
+      el.textContent = m.text;
+      $("msgs").appendChild(el);
+    });
+    if (chatEnded) addSys("La otra persona salió del chat.");
+    $("msgs").scrollTop = $("msgs").scrollHeight;
+  }));
+}
+
+function addSys(t) {
+  const el = document.createElement("div");
+  el.className = "m sys"; el.textContent = t;
+  $("msgs").appendChild(el);
+  $("msgs").scrollTop = $("msgs").scrollHeight;
+}
+
+async function sendMsg() {
+  const text = $("txt").value.trim();
+  if (!text || !chatId || chatEnded) return;
+  $("txt").value = "";
+  addDoc(collection(db, "chats", chatId, "messages"), { from: uid, text, t: Date.now() }).catch(e => console.error(e));
+}
+
+async function leave() {
+  if (chatId) await updateDoc(doc(db, "chats", chatId), { ended: true }).catch(() => {});
+  stopAll();
+  chatId = null; partner = null;
+  show("home");
+}
+
+$("go").onclick = startSearch;
+$("cancel").onclick = async () => { stopAll(); await deleteDoc(doc(db, "waiting", uid)).catch(() => {}); show("home"); };
+$("send").onclick = sendMsg;
+$("txt").onkeydown = e => { if (e.key === "Enter") sendMsg(); };
+$("leave").onclick = leave;
+$("next").onclick = async () => { await leave(); startSearch(); };
+$("rep").onclick = () => {
+  if (!chatId || !partner) return;
+  addDoc(collection(db, "reports"), { chatId, by: uid, against: partner, t: Date.now() })
+    .then(() => alert("Gracias. Recibimos tu reporte."))
+    .catch(() => alert("No se pudo enviar el reporte."));
+};
+</script>
+</body>
+</html>
