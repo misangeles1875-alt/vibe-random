@@ -21,7 +21,8 @@ input[type=text]{width:100%;padding:12px;border:1px solid #ddd;border-radius:14p
 .btn.gray{background:#999}
 .err{color:#d32f2f;font-size:13px;min-height:18px;margin-top:8px}
 .dots{font-size:44px;margin:30px 0 10px}
-#chat{padding:0;height:100vh;max-width:480px}
+#chat{padding:0;max-width:480px}
+#chat.on{position:fixed;top:0;right:0;bottom:0;left:0;margin:0 auto;width:100%}
 .head{display:flex;gap:10px;align-items:center;justify-content:space-between;background:#fff;width:100%;padding:10px 14px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
 .head .who{display:flex;gap:10px;align-items:center;font-weight:bold}
 .head .who span:first-child{font-size:26px}
@@ -35,7 +36,6 @@ input[type=text]{width:100%;padding:12px;border:1px solid #ddd;border-radius:14p
 .bar{display:flex;gap:8px;width:100%;padding:10px;background:#fff}
 .bar input{flex:1;padding:12px 14px;border-radius:24px}
 .bar button{width:auto;padding:0 20px}
-#chat.on{position:fixed;top:0;right:0;bottom:0;left:0;height:auto;margin:0 auto}   
 </style>
 </head>
 <body>
@@ -96,9 +96,8 @@ const db = getFirestore(app);
 const $ = id => document.getElementById(id);
 
 let avatar = "😎", uid = null, name = "", chatId = null, partner = null;
-let subs = [], beat = null, matching = false, chatEnded = false;
+let subs = [], beat = null, matching = false, chatEnded = false, lastList = [];
 
-// Avatares
 ["😎","🦊","🔥","👾","👑"].forEach(a => {
   const s = document.createElement("span");
   s.className = "av" + (a === avatar ? " sel" : "");
@@ -118,7 +117,6 @@ function stopAll() {
   clearInterval(beat);
 }
 
-// ---------- Buscar pareja ----------
 async function startSearch() {
   $("err").textContent = "";
   name = $("nick").value.trim();
@@ -127,6 +125,7 @@ async function startSearch() {
   try {
     if (!auth.currentUser) await signInAnonymously(auth);
     uid = auth.currentUser.uid;
+    lastList = [];
     const mine = doc(db, "waiting", uid);
     await setDoc(mine, { uid, name, avatar, status: "waiting", chatId: null, t: Date.now() });
     show("wait");
@@ -134,8 +133,11 @@ async function startSearch() {
       const d = s.data();
       if (d && d.status === "matched") openChat(d.chatId);
     }));
-    subs.push(onSnapshot(query(collection(db, "waiting"), where("status", "==", "waiting")), snap => tryMatch(snap.docs.map(d => d.data()))));
-    beat = setInterval(() => updateDoc(mine, { t: Date.now() }).catch(() => {}), 30000);
+    subs.push(onSnapshot(query(collection(db, "waiting"), where("status", "==", "waiting")), snap => {
+      lastList = snap.docs.map(d => d.data());
+      tryMatch(lastList);
+    }));
+    beat = setInterval(() => updateDoc(mine, { t: Date.now() }).catch(() => {}), 20000);
   } catch (e) {
     console.error(e);
     $("err").textContent = "No se pudo conectar: " + e.message;
@@ -143,10 +145,10 @@ async function startSearch() {
   }
 }
 
-// La persona con el uid menor crea el chat, para que no se creen dos.
+// Cualquiera de los dos puede crear el chat; la transacción evita que se cree doble.
 function tryMatch(list) {
-  if (matching || chatId) return;
-  const other = list.find(d => d.uid > uid && Date.now() - d.t < 120000);
+  if (matching || chatId || !uid) return;
+  const other = list.find(d => d.uid !== uid && Date.now() - d.t < 300000);
   if (!other) return;
   matching = true;
   const mine = doc(db, "waiting", uid);
@@ -167,7 +169,14 @@ function tryMatch(list) {
   }).catch(e => console.error(e)).finally(() => { matching = false; });
 }
 
-// ---------- Chat ----------
+// Al volver a ver una pestaña dormida, avisa que sigue buscando y reintenta.
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && uid && !chatId && $("wait").classList.contains("on")) {
+    updateDoc(doc(db, "waiting", uid), { t: Date.now() }).catch(() => {});
+    tryMatch(lastList);
+  }
+});
+
 function openChat(id) {
   if (chatId) return;
   chatId = id; chatEnded = false;
